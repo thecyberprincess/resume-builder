@@ -1,0 +1,131 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', 'Noto Sans SC', 'PingFang SC', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Resume page sizing — A4 at 96dpi */
+.resume-page {
+  width: 794px;
+  min-height: 1123px;
+}
+
+/* Soft shadow for on-screen preview only */
+.resume-shadow {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 10px 30px rgba(0, 0, 0, 0.06);
+}
+
+/* ---- 轻量动效（未引入 tailwindcss-animate，这里手写几个） ---- */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-pop {
+  animation: pop-in 0.18s ease-out both;
+}
+
+.animate-toast {
+  animation: toast-in 0.2s ease-out both;
+}
+
+.animate-fade {
+  animation: fade-in 0.15s ease-out both;
+}
+
+/* 细滚动条，表单区更好看 */
+.thin-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgb(203 213 225 / 0.9);
+  border-radius: 999px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---- Print / PDF export ---- */
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+
+  /* 让深色页头、标签底色在 PDF 里保留（默认浏览器会去掉背景色） */
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html,
+  body {
+    background: white !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* Only the resume area prints */
+  body * {
+    visibility: hidden;
+  }
+  #resume-print-area,
+  #resume-print-area * {
+    visibility: visible;
+  }
+  #resume-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+
+  .resume-page {
+    width: 100%;
+    min-height: auto;
+    page-break-inside: avoid;
+  }
+
+  /* 每条经历/项目作为整体分页，避免标题与正文被拆到两页 */
+  .resume-page section .space-y-3 > div {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* 区块标题不与首个条目分离，避免「项目经验」这类标题孤零零落在上一页末尾 */
+  .resume-page section > h2 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+}
