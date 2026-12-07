@@ -62,7 +62,7 @@ export function createEmptyWorkspace(): WorkspaceData {
     en,
     presets,
     activePresetId: presets[0].id,
-    passcode: '',
+    apiKey: '',
   };
 }
 
@@ -86,7 +86,7 @@ export function loadWorkspace(): WorkspaceData | null {
         list.some((p) => p.id === parsed.activePresetId)
           ? parsed.activePresetId
           : list[0].id,
-      passcode: typeof parsed.passcode === 'string' ? parsed.passcode : '',
+      apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
     };
   } catch (err) {
     console.warn('读取本地简历数据失败，已回退到默认数据', err);
@@ -141,6 +141,6 @@ export async function readJsonFile(file: File): Promise<WorkspaceData> {
       list.some((p: ResumePreset) => p.id === parsed.activePresetId)
         ? parsed.activePresetId
         : list[0].id,
-    passcode: typeof parsed.passcode === 'string' ? parsed.passcode : '',
+    apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
   };
 }

@@ -26,16 +26,15 @@ import ResumeForm from '@/components/ResumeForm';
 import ModernTemplate from '@/templates/ModernTemplate';
 import ToastStack, { type ToastItem, type ToastType } from '@/components/Toast';
 import AIDiagnosisModal from '@/components/AIDiagnosisModal';
-import PasscodeModal from '@/components/PasscodeModal';
+import ApiKeyModal from '@/components/ApiKeyModal';
 import type { DiagnosisResult, ResumeData, ResumePreset, WorkspaceData } from '@/types';
 import {
-  ApiError,
+  AIError,
   diagnoseResume,
   optimizeSummary,
   polishText,
   translateResume,
-  verifyPasscode,
-} from '@/utils/api';
+} from '@/utils/ai';
 import {
   clearWorkspace,
   createEmptyWorkspace,
@@ -69,8 +68,7 @@ export default function App() {
   const [diagResult, setDiagResult] = useState<DiagnosisResult | null>(null);
   const [diagError, setDiagError] = useState('');
 
-  const [pcOpen, setPcOpen] = useState(false);
-  const [remaining, setRemaining] = useState<number | null>(null);
+  const [keyOpen, setKeyOpen] = useState(false);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [presetNameEdit, setPresetNameEdit] = useState<string | null>(null);
@@ -97,14 +95,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [ws]);
 
-  useEffect(() => {
-    if (!ws.passcode) return;
-    verifyPasscode(ws.passcode)
-      .then((r) => setRemaining(r.valid ? r.remaining : 0))
-      .catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   /* ---------------- 通用 ---------------- */
   const notify = (text: string, type: ToastType = 'info') => {
     const id = uid();
@@ -113,10 +103,11 @@ export default function App() {
   };
 
   const handleApiError = (err: unknown) => {
-    const e = err as ApiError;
-    if (e?.status === 403) {
-      setPcOpen(true);
-      notify(e.message, 'error');
+    const e = err as AIError;
+    // Key 没配或失效时直接弹配置窗，比只丢一句错误提示有用
+    if (e?.status === 401) {
+      notify(e.message || '请先配置 DeepSeek API Key', 'error');
+      setKeyOpen(true);
       return;
     }
     notify(e?.message || '操作失败，请稍后重试', 'error');
@@ -125,41 +116,27 @@ export default function App() {
   const handleDataChange = (newData: ResumeData) =>
     setWs((prev) => (lang === 'zh' ? { ...prev, zh: newData } : { ...prev, en: newData }));
 
-  const handleExport = async () => {
+  const handleExport = () => {
     const prevTitle = document.title;
     const name = (currentData.personal.fullName || '我的').trim();
     const label = lang === 'zh' ? '中文简历' : '英文简历';
-    const fileName = `${name}-${label}.pdf`;
+    // 打印对话框会用 document.title 作为默认文件名
     document.title = `${name}-${label}`;
-
-    try {
-      const res = await fetch('/api/export-pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName, html: document.documentElement.outerHTML }),
-      });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '导出失败');
-      const data = await res.json();
-      notify(`已保存到 ${data.path}`, 'success');
-    } catch {
-      // 后端未启动时回退到浏览器打印
-      notify('后端未启动，已改用浏览器打印；请在保存窗口选择 U 盘', 'error');
+    notify('已打开打印窗口，目标选择「另存为 PDF」即可', 'info');
+    setTimeout(() => {
       window.print();
-    } finally {
       setTimeout(() => {
         document.title = prevTitle;
-      }, 1200);
-    }
+      }, 800);
+    }, 200);
   };
 
   /* ---------------- AI ---------------- */
   const handleAITranslate = async () => {
     setIsTranslating(true);
     try {
-      const res = (await translateResume(ws.zh, ws.passcode)) as ResumeData & { remaining?: number };
-      const { remaining: left, ...data } = res;
-      setWs((prev) => ({ ...prev, en: data as ResumeData }));
-      if (typeof left === 'number') setRemaining(left);
+      const data = await translateResume(ws.apiKey, ws.zh);
+      setWs((prev) => ({ ...prev, en: data }));
       setLang('en');
       notify('已生成英文版，素材库条目已同步', 'success');
     } catch (err) {
@@ -198,11 +175,10 @@ export default function App() {
     setIsAnalyzingJd(true);
     try {
       const res = await optimizeSummary({
+        apiKey: ws.apiKey,
         jdText,
         currentData: visibleData(currentData),
-        passcode: ws.passcode,
       });
-      setRemaining(res.remaining);
       setWs((prev) =>
         lang === 'zh'
           ? { ...prev, zh: { ...prev.zh, personal: { ...prev.zh.personal, summary: res.newSummary } } }
@@ -228,14 +204,13 @@ export default function App() {
   }) => {
     try {
       const res = await polishText({
+        apiKey: ws.apiKey,
         text,
         section,
         title,
         jd: jdText,
         lang,
-        passcode: ws.passcode,
       });
-      setRemaining(res.remaining);
       return res.polished;
     } catch (err) {
       handleApiError(err);
@@ -248,18 +223,16 @@ export default function App() {
     setDiagError('');
     try {
       const res = await diagnoseResume({
+        apiKey: ws.apiKey,
         data: visibleData(currentData),
         jd: jdText,
         lang,
-        passcode: ws.passcode,
       });
       setDiagResult(res.result);
-      setRemaining(res.remaining);
-      if (res.remaining <= 0) notify('AI 额度已用完，可在激活码面板补充', 'info');
     } catch (err) {
-      const e = err as ApiError;
+      const e = err as AIError;
       setDiagError(e?.message || '诊断失败');
-      if (e?.status === 403) setPcOpen(true);
+      if (e?.status === 401) setKeyOpen(true);
     } finally {
       setDiagLoading(false);
     }
@@ -353,9 +326,8 @@ export default function App() {
   const handleReset = () => {
     if (!window.confirm('将清空浏览器里保存的简历与方案（已导出的备份不受影响），确定吗？')) return;
     clearWorkspace();
-    setWs(createEmptyWorkspace());
+    setWs((prev) => ({ ...createEmptyWorkspace(), apiKey: prev.apiKey }));
     setDiagResult(null);
-    setRemaining(null);
     notify('已恢复为初始数据', 'info');
   };
 
@@ -452,18 +424,18 @@ export default function App() {
 
           <div className="flex-1" />
 
-          {/* AI 额度 */}
+          {/* AI Key */}
           <button
-            onClick={() => setPcOpen(true)}
-            title="查看 / 更换激活码"
+            onClick={() => setKeyOpen(true)}
+            title="配置 DeepSeek API Key"
             className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-              remaining === 0
-                ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+              ws.apiKey
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                 : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
-            {remaining === null ? '未激活' : `剩余 ${remaining} 次`}
+            {ws.apiKey ? 'Key 已配置' : '未配置 Key'}
           </button>
 
           {/* 数据菜单 */}
@@ -481,23 +453,10 @@ export default function App() {
                 <div className="fixed inset-0 z-10" onClick={() => setDataMenuOpen(false)} />
                 <div className="animate-pop absolute right-0 top-full z-20 mt-1.5 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
                   <button
-                    onClick={async () => {
+                    onClick={() => {
                       setDataMenuOpen(false);
-                      const name = (ws.zh.personal.fullName || '我的').trim();
-                      const fileName = `简历备份-${name}-${new Date().toISOString().slice(0, 10)}.json`;
-                      try {
-                        const res = await fetch('/api/save-json', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ fileName, data: ws }),
-                        });
-                        if (!res.ok) throw new Error('保存失败');
-                        const data = await res.json();
-                        notify(`备份已保存到 ${data.path}`, 'success');
-                      } catch {
-                        downloadJson(ws);
-                        notify('后端未启动，备份已下载到浏览器默认目录', 'error');
-                      }
+                      downloadJson(ws);
+                      notify('备份已下载到浏览器默认目录', 'success');
                     }}
                     className="flex w-full items-center gap-2 px-3.5 py-2 text-left text-sm text-slate-600 transition hover:bg-slate-50"
                   >
@@ -526,7 +485,7 @@ export default function App() {
                     清空并恢复初始数据
                   </button>
                   <p className="px-3.5 pb-1 pt-1.5 text-[11px] leading-relaxed text-slate-400">
-                    数据自动保存在浏览器；导出文件由后端写入 server/exports（可用 RESUME_SAVE_DIR 修改）
+                    数据自动保存在浏览器；备份文件会下载到浏览器的默认下载目录
                   </p>
                 </div>
               </>
@@ -534,7 +493,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="hidden text-[11px] text-slate-400 lg:inline">导出目录：server/exports</span>
+            <span className="hidden text-[11px] text-slate-400 lg:inline">PDF 由浏览器打印生成</span>
             <button
               onClick={handleExport}
               className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700"
@@ -818,16 +777,12 @@ export default function App() {
         }}
       />
 
-      {/* 激活码 */}
-      <PasscodeModal
-        open={pcOpen}
-        current={ws.passcode}
-        remaining={remaining}
-        onClose={() => setPcOpen(false)}
-        onSaved={(code, left) => {
-          setWs((prev) => ({ ...prev, passcode: code }));
-          setRemaining(left);
-        }}
+      {/* DeepSeek API Key */}
+      <ApiKeyModal
+        open={keyOpen}
+        current={ws.apiKey}
+        onClose={() => setKeyOpen(false)}
+        onSaved={(key) => setWs((prev) => ({ ...prev, apiKey: key }))}
       />
 
       {/* 导入备份的隐藏 input */}
@@ -845,7 +800,7 @@ export default function App() {
       <ToastStack items={toasts} onClose={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
 
       {/* 未激活时的引导 */}
-      {!ws.passcode && !guideDismissed && (
+      {!ws.apiKey && !guideDismissed && (
         <div className="fixed bottom-5 right-5 z-40 max-w-[260px] rounded-xl border border-indigo-100 bg-white p-3.5 shadow-lg print:hidden">
           <button
             onClick={() => setGuideDismissed(true)}
@@ -857,15 +812,15 @@ export default function App() {
           <div className="flex items-start gap-2">
             <KeyRound className="mt-0.5 h-4 w-4 flex-shrink-0 text-indigo-500" />
             <div>
-              <p className="text-xs font-medium text-slate-700">AI 功能还没激活</p>
+              <p className="text-xs font-medium text-slate-700">AI 功能还没配置</p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
-                填入激活码即可翻译、润色、诊断。默认码在终端启动日志里。
+                填入自己的 DeepSeek Key 即可翻译、润色、诊断。Key 只存在本机浏览器里。
               </p>
               <button
-                onClick={() => setPcOpen(true)}
+                onClick={() => setKeyOpen(true)}
                 className="mt-2 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-indigo-700"
               >
-                输入激活码
+                配置 API Key
               </button>
             </div>
           </div>

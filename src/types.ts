@@ -86,7 +86,8 @@ export interface WorkspaceData {
   en: ResumeData;
   presets: ResumePreset[];
   activePresetId: string | null;
-  passcode: string;
+  /** 用户自己的 DeepSeek API Key（BYOK），只存在本机 localStorage */
+  apiKey: string;
 }
 
 export interface DiagnosisDimension {
